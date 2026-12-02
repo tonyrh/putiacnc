@@ -5,11 +5,11 @@ use putiacnc_core::model::LoopData;
 use putiacnc_core::shapes::{self, S};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Kind { Corner, Midpoint, Centre, Crossing, Stock }
+pub enum Kind { Corner, Midpoint, Centre, Crossing, Stock, Edge }
 
 impl Kind {
     pub fn label(self) -> &'static str {
-        match self { Kind::Corner => tr("Corner"), Kind::Midpoint => tr("Midpoint"), Kind::Centre => tr("Centre"), Kind::Crossing => tr("Crossing"), Kind::Stock => tr("Stock") }
+        match self { Kind::Corner => tr("Corner"), Kind::Midpoint => tr("Midpoint"), Kind::Centre => tr("Centre"), Kind::Crossing => tr("Crossing"), Kind::Stock => tr("Stock"), Kind::Edge => tr("Edge") }
     }
 }
 
@@ -106,12 +106,45 @@ pub fn find(loops: &[LoopData], skip: &[usize], stock: (f64, f64), p: [f64; 2], 
         }
     }
     // nearest wins; on a tie (within a hair) corners beat crossings beat centres beat midpoints
-    let rank = |k: Kind| match k { Kind::Corner => 0, Kind::Stock => 1, Kind::Crossing => 2, Kind::Centre => 3, Kind::Midpoint => 4 };
+    let rank = |k: Kind| match k { Kind::Corner => 0, Kind::Stock => 1, Kind::Crossing => 2, Kind::Centre => 3, Kind::Midpoint => 4, Kind::Edge => 5 };
     cand.into_iter().filter(|h| near(h.p) <= tol)
         .min_by(|a, b| {
             let (da, db) = (near(a.p), near(b.p));
             if (da - db).abs() < tol * 0.05 { rank(a.kind).cmp(&rank(b.kind)) } else { da.partial_cmp(&db).unwrap() }
         })
+}
+
+/// The point of `a`-`b` nearest to `p`.
+fn nearest_on_segment(a: [f64; 2], b: [f64; 2], p: [f64; 2]) -> [f64; 2] {
+    let (d, e) = ([b[0] - a[0], b[1] - a[1]], [p[0] - a[0], p[1] - a[1]]);
+    let len2 = d[0] * d[0] + d[1] * d[1];
+    let t = if len2 < 1e-18 { 0.0 } else { ((e[0] * d[0] + e[1] * d[1]) / len2).clamp(0.0, 1.0) };
+    [a[0] + t * d[0], a[1] + t * d[1]]
+}
+
+/// The nearest point on any edge within `tol` mm of `p`: the outline of every shape (a curve counts along its whole length,
+/// not only at its centre and quadrant points) and the four edges of the stock. Used by the Measure tool only, after
+/// `find` has found nothing, so a corner, midpoint, centre or crossing always wins over an edge.
+pub fn edge(loops: &[LoopData], skip: &[usize], stock: (f64, f64), p: [f64; 2], tol: f64) -> Option<Hit> {
+    let mut best: Option<([f64; 2], f64)> = None;
+    let mut consider = |a: [f64; 2], b: [f64; 2]| {
+        let q = nearest_on_segment(a, b, p);
+        let d = (q[0] - p[0]).hypot(q[1] - p[1]);
+        if d <= tol && best.is_none_or(|(_, bd)| d < bd) { best = Some((q, d)); }
+    };
+    let (w, h) = stock;
+    let corners = [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]];
+    for k in 0..4 { consider(corners[k], corners[(k + 1) % 4]); }
+    for (i, l) in loops.iter().enumerate() {
+        if skip.contains(&i) || l.pt.is_some() { continue; }
+        let Some(b) = shapes::bbox(l) else { continue };
+        if p[0] < b[0] - tol || p[0] > b[2] + tol || p[1] < b[1] - tol || p[1] > b[3] + tol { continue; }
+        let v = pts(l);
+        let n = v.len();
+        let m = if l.closed() { n } else { n.saturating_sub(1) };
+        for k in 0..m { consider(v[k], v[(k + 1) % n]); }
+    }
+    best.map(|(p, _)| Hit { p, kind: Kind::Edge })
 }
 
 #[cfg(test)]
@@ -179,5 +212,30 @@ mod tests {
         assert_eq!((h.kind, h.p), (Kind::Stock, [200.0, 0.0]));
         let h = find(&[], &[], ST, [100.3, 75.2], 1.0).unwrap();
         assert_eq!((h.kind, h.p), (Kind::Stock, [100.0, 75.0]));
+    }
+
+    #[test]
+    fn edges_are_found_along_outlines_and_the_stock_but_never_beat_a_point_snap() {
+        let r = new_rect([10.0, 10.0], [50.0, 30.0], 0.0, 0);
+        let c = new_ellipse([100.0, 60.0], [140.0, 100.0], 0);
+        let l = vec![r, c];
+        // on the top side of the rectangle, away from its corners and midpoint
+        let h = edge(&l, &[], ST, [20.0, 10.4], 1.0).unwrap();
+        assert_eq!(h.kind, Kind::Edge);
+        assert!((h.p[0] - 20.0).abs() < 1e-9 && (h.p[1] - 10.0).abs() < 1e-9, "{:?}", h.p);
+        // anywhere on a circle's rim, which `find` has no point for
+        let a = 0.7_f64;
+        let rim = [120.0 + 20.0 * a.cos(), 80.0 + 20.0 * a.sin()];
+        let h = edge(&l, &[], ST, [rim[0] + 0.3, rim[1] + 0.3], 1.0).unwrap();
+        assert!(((h.p[0] - 120.0).hypot(h.p[1] - 80.0) - 20.0).abs() < 0.05, "{:?}", h.p);
+        // the stock's own edge
+        let h = edge(&[], &[], ST, [70.0, 0.3], 1.0).unwrap();
+        assert_eq!((h.kind, h.p), (Kind::Edge, [70.0, 0.0]));
+        // too far, and a shape that is skipped
+        assert!(edge(&l, &[], ST, [20.0, 12.0], 1.0).is_none());
+        assert!(edge(&l, &[0], ST, [20.0, 10.4], 1.0).is_none());
+        // `find` still gives the corner there; the edge is only the fallback
+        assert_eq!(find(&l, &[], ST, [10.3, 10.2], 1.0).unwrap().kind, Kind::Corner);
+        assert!(find(&l, &[], ST, [20.0, 10.4], 1.0).is_none());
     }
 }
