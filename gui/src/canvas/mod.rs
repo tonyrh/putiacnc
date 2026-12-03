@@ -446,7 +446,7 @@ let (sw, sh) = (app.project.data.stock.w, app.project.data.stock.h);
         Some(Mode::Measure) => {
             if resp.clicked_by(prim) {
                 if let Some(w) = hover_w {
-                    let mut q = app.snap(w);
+                    let mut q = app.measure_point(w);
                     if let (true, Some(a)) = (shift, app.measure.first().filter(|_| app.measure.len() == 1)) {
                         // Shift locks the second point to the horizontal or the vertical through the first
                         if (q[0] - a[0]).abs() >= (q[1] - a[1]).abs() { q[1] = a[1]; } else { q[0] = a[0]; }
@@ -1071,6 +1071,7 @@ let (sw, sh) = (app.project.data.stock.w, app.project.data.stock.h);
     let marker = match &app.drag {
         Drag::Move { .. } => app.snap_hit.get(),
         Drag::Resize { .. } => hover_w.and_then(|h| app.object_snap(h)),
+        Drag::None if app.mode == Mode::Measure => hover_w.and_then(|h| app.measure_snap(h)),
         Drag::None | Drag::Draw { .. } if !matches!(app.mode, Mode::Select) || app.node_edit.is_some() => hover_w.and_then(|h| app.object_snap(h)),
         _ => None,
     };
@@ -1081,6 +1082,7 @@ let (sw, sh) = (app.project.data.stock.w, app.project.data.stock.h);
             crate::osnap::Kind::Corner | crate::osnap::Kind::Stock => { painter.rect_stroke(Rect::from_center_size(c, Vec2::splat(11.0)), 0.0, st); }
             crate::osnap::Kind::Midpoint => { painter.add(egui::Shape::closed_line(vec![c + Vec2::new(0.0, -6.0), c + Vec2::new(6.0, 5.0), c + Vec2::new(-6.0, 5.0)], st)); }
             crate::osnap::Kind::Centre => { painter.circle_stroke(c, 6.0, st); painter.circle_filled(c, 1.5, th.shape_selected()); }
+            crate::osnap::Kind::Edge => { painter.add(egui::Shape::closed_line(vec![c + Vec2::new(0.0, -6.0), c + Vec2::new(6.0, 0.0), c + Vec2::new(0.0, 6.0), c + Vec2::new(-6.0, 0.0)], st)); }
             crate::osnap::Kind::Crossing => {
                 painter.line_segment([c + Vec2::new(-6.0, -6.0), c + Vec2::new(6.0, 6.0)], st);
                 painter.line_segment([c + Vec2::new(-6.0, 6.0), c + Vec2::new(6.0, -6.0)], st);

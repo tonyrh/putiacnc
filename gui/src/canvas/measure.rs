@@ -12,7 +12,7 @@ pub(super) fn paint_measure(app: &App, painter: &egui::Painter, view: &View, hov
     let a = match app.measure.first() { Some(a) => *a, None => return };
     let b = if app.measure.len() >= 2 { app.measure[1] } else {
         let Some(h) = hover_w else { return };
-        let mut q = app.snap(h);
+        let mut q = app.measure_point(h);
         if shift { if (q[0] - a[0]).abs() >= (q[1] - a[1]).abs() { q[1] = a[1]; } else { q[0] = a[0]; } }
         q
     };
@@ -43,7 +43,7 @@ pub(super) fn paint_measure(app: &App, painter: &egui::Painter, view: &View, hov
     let h = galleys.iter().map(|g| g.size().y).sum::<f32>() + 14.0;
     // the card sits beside the second point, on the side with room
     let clip = painter.clip_rect();
-    let mut tl = sb + Vec2::new(14.0, 14.0);
+    let mut tl = sb + Vec2::new(14.0, 26.0); // low enough to leave the snap label (Edge, Corner...) visible above it
     if tl.x + w > clip.right() - 4.0 { tl.x = sb.x - 14.0 - w; }
     if tl.y + h > clip.bottom() - 4.0 { tl.y = sb.y - 14.0 - h; }
     let card = Rect::from_min_size(tl, Vec2::new(w, h));

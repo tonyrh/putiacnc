@@ -379,6 +379,18 @@ impl App {
         crate::osnap::find(&self.project.data.loops, &self.snap_skip, (st.w, st.h), p, self.snap_tol_mm)
     }
 
+    /// The Measure tool's snap: the usual object snap, and failing that the nearest point on an edge of a shape or of the stock.
+    pub fn measure_snap(&self, p: [f64; 2]) -> Option<crate::osnap::Hit> {
+        if !self.osnap_on { return None; }
+        if let Some(h) = self.object_snap(p) { return Some(h); }
+        let st = &self.project.data.stock;
+        crate::osnap::edge(&self.project.data.loops, &self.snap_skip, (st.w, st.h), p, self.snap_tol_mm)
+    }
+
+    pub fn measure_point(&self, p: [f64; 2]) -> [f64; 2] {
+        match self.measure_snap(p) { Some(h) => h.p, None => self.grid_snap(p) }
+    }
+
     pub fn snap(&self, p: [f64; 2]) -> [f64; 2] {
         if let Some(h) = self.object_snap(p) { return h.p; }
         self.grid_snap(p)
