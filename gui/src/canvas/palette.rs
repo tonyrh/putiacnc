@@ -87,14 +87,20 @@ pub(super) fn palette_divider(ui: &mut Ui) {
     ui.painter().line_segment([sep.center_top() + Vec2::new(0.0, 6.0), sep.center_bottom() - Vec2::new(0.0, 6.0)], ui.visuals().widgets.noninteractive.bg_stroke);
 }
 
+/// The tool buttons of one palette group (0 Select and Edit points, 1 the drawing tools). Also tells the layout how wide a group is,
+/// so adding a tool here can never leave the palette wider than the room the zoom card leaves it.
+fn group_tools(g: usize) -> Vec<(Mode, Icon, &'static str)> {
+    match g {
+        0 => vec![(Mode::Select, Icon::Select, tr("Select / move (V)")), (Mode::Node, Icon::Node, tr("Edit points (N)"))],
+        1 => vec![(Mode::Line, Icon::Line, tr("Line / polyline (L)")), (Mode::Rect, Icon::Rect, tr("Rectangle (R, Shift = square)")), (Mode::Ellipse, Icon::Ellipse, tr("Ellipse / circle (E, Shift = circle)")), (Mode::Polygon, Icon::Polygon, tr("Polygon or star (P)")), (Mode::Point, Icon::Point, tr("Drill point (D): click to place, use with a Drill operation")), (Mode::Text, Icon::Text, tr("Text (T)")), (Mode::Measure, Icon::Measure, tr("Measure (M): click two points to see the distance and angle")), (Mode::Trim, Icon::Trim, tr("Trim and extend (X): click the part of a line to remove, or switch to Extend to run a line out to the next shape"))],
+        _ => vec![],
+    }
+}
+
 /// One group of palette buttons: 0 Select and Edit points, 1 the drawing tools, 2 modify the selection, 3 undo and redo.
 pub(super) fn palette_group(ui: &mut Ui, app: &mut App, g: usize, fillet: bool) {
-    let tools: &[(Mode, Icon, &str)] = match g {
-        0 => &[(Mode::Select, Icon::Select, tr("Select / move (V)")), (Mode::Node, Icon::Node, tr("Edit points (N)"))],
-        1 => &[(Mode::Line, Icon::Line, tr("Line / polyline (L)")), (Mode::Rect, Icon::Rect, tr("Rectangle (R, Shift = square)")), (Mode::Ellipse, Icon::Ellipse, tr("Ellipse / circle (E, Shift = circle)")), (Mode::Polygon, Icon::Polygon, tr("Polygon or star (P)")), (Mode::Point, Icon::Point, tr("Drill point (D): click to place, use with a Drill operation")), (Mode::Text, Icon::Text, tr("Text (T)")), (Mode::Measure, Icon::Measure, tr("Measure (M): click two points to see the distance and angle")), (Mode::Trim, Icon::Trim, tr("Trim and extend (X): click the part of a line to remove, or switch to Extend to run a line out to the next shape"))],
-        _ => &[],
-    };
-    for &(m, icon, tip) in tools {
+    let tools = group_tools(g);
+    for (m, icon, tip) in tools {
         if icon_button(ui, icon, app.mode == m, true, tip).clicked() { set_mode(app, m); }
     }
     if g == 2 {
@@ -124,7 +130,8 @@ pub(super) fn overlays(ctx: &egui::Context, app: &mut App, rect: Rect, zoom_frac
           let avail = ui.available_width();
           let fillet = app.selection_has_corners();
           let n_mod = 5.0;
-          let widths = [2.0 * 36.0 + 2.0, 7.0 * 36.0 + 12.0, n_mod * 36.0 + (n_mod - 1.0) * 2.0, 2.0 * 30.0 + 2.0];
+          let run = |n: usize| n as f32 * 36.0 + n.saturating_sub(1) as f32 * 2.0;
+          let widths = [run(group_tools(0).len()), run(group_tools(1).len()), n_mod * 36.0 + (n_mod - 1.0) * 2.0, 2.0 * 30.0 + 2.0];
           let mut rows: Vec<Vec<usize>> = vec![vec![]];
           let mut used = 0.0_f32;
           for (g, w) in widths.iter().enumerate() {
@@ -282,4 +289,33 @@ pub(super) fn selection_menu(ctx: &egui::Context, app: &mut App) {
     let sub_rect = ["mirror", "layer"].iter().filter_map(|k| ctx.memory(|m| m.area_rect(egui::Id::new(("sub_area", *k))))).reduce(|a, b| a.union(b));
     let outside = ctx.input(|i| i.pointer.any_pressed()) && ctx.input(|i| i.pointer.interact_pos()).is_some_and(|p| !area.response.rect.contains(p) && !sub_rect.is_some_and(|r| r.contains(p)) && p != pos);
     if close || outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) { app.ctx_menu = None; }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tool palette and the zoom card share the top of the canvas. At every canvas width from 520 up (a window tiled to half the
+    /// screen hides the side panels, so the drawing is often this narrow), in both languages, the palette must stop short of the zoom card
+    /// instead of running under it and hiding a button. Below about 510 the eight drawing tools cannot sit beside the card at all (the
+    /// smallest window leaves the drawing about 500 wide: the empty top-right corner of the palette's frame then touches the card).
+    #[test]
+    fn the_palette_never_runs_under_the_zoom_card() {
+        for lang in ["en", "it"] {
+            putiacnc_core::i18n::set_language(lang);
+            let ctx = egui::Context::default();
+            crate::theme::apply_style(&ctx, &crate::theme::Theme { dark: false, accent: egui::Color32::from_rgb(0x35, 0x84, 0xe4), size: 14.0 });
+            for width in (520..=1600).step_by(20) {
+                let mut app = App::new(None);
+                let rect = Rect::from_min_size(Pos2::new(300.0, 60.0), Vec2::new(width as f32, 500.0));
+                for _ in 0..4 {
+                    let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(2000.0, 900.0))), ..Default::default() };
+                    let _ = ctx.run(input, |ctx| overlays(ctx, &mut app, rect, 1.0));
+                }
+                let pal = ctx.memory(|m| m.area_rect(egui::Id::new("palette"))).expect("palette drawn");
+                let zoom = ctx.memory(|m| m.area_rect(egui::Id::new("zoomcard2d"))).expect("zoom card drawn");
+                assert!(pal.right() <= zoom.left(), "[{lang}] canvas {width} wide: the palette ends at {:.1}, the zoom card starts at {:.1}", pal.right(), zoom.left());
+            }
+        }
+    }
 }
