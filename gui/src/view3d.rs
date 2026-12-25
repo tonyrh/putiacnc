@@ -54,6 +54,12 @@ pub struct State {
     pub anim: Option<crate::viewcube::Anim>,
     /// End time (minutes) of every move, and the total.
     pub cum: Vec<f64>,
+    /// Cut-off pieces taken out of the picture: a point on each, and how far the replay was when it was removed.
+    pub removed: Vec<([f64; 2], usize)>,
+    /// The stock replayed with the holding tabs cut, to tell which pieces are free.
+    pub sever: Option<Sim>,
+    /// How many pieces the picture on screen is missing.
+    pub n_removed: usize,
     /// Per operation: left out of the preview (what the sim was built with).
     pub hid: Vec<bool>,
     pub total: f64,
@@ -73,7 +79,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        State { sim: None, part: 0, built_part: 0, goto_mv: None, rp: Default::default(), goto_line: None, stops: vec![], spindle: vec![], ver: u64::MAX, yaw: -1.15, pitch: 0.62, dist: 300.0, target: [0.0; 3], ortho: false, back: 1000.0, framed: false, anim: None, cum: vec![], hid: vec![], total: 0.0, t: 0.0,
+        State { sim: None, part: 0, built_part: 0, goto_mv: None, rp: Default::default(), goto_line: None, stops: vec![], spindle: vec![], ver: u64::MAX, yaw: -1.15, pitch: 0.62, dist: 300.0, target: [0.0; 3], ortho: false, back: 1000.0, framed: false, anim: None, cum: vec![], removed: vec![], sever: None, n_removed: 0, hid: vec![], total: 0.0, t: 0.0,
             playing: false, speed_idx: 2, init_frac: None, gen: 0, uploaded: None, catching_up: false, last_upload: None, glres: Default::default(), pending: Default::default() }
     }
 }
@@ -147,6 +153,9 @@ fn sync(app: &mut App, ctx: &egui::Context) {
         st.sim = Some(sim);
         st.hid = hid.clone();
         st.gen += 1;
+        st.sever = None;
+        // hiding an operation keeps the removed pieces; an edited job or another piece of stock starts whole
+        if !only_hid { st.removed.clear(); }
         let mut acc = 0.0;
         st.rp = std::sync::Arc::new(out.map(|o| putiacnc_core::replay::replay(&o.lines, data)).unwrap_or_default());
         let cum: Vec<f64> = st.rp.moves.iter().map(|m| { if !hid.get(m.op).copied().unwrap_or(false) { acc += m.dt; } acc }).collect();
@@ -216,6 +225,48 @@ fn sync(app: &mut App, ctx: &egui::Context) {
             sim.advance_into(moves, f);
         }
     }
+}
+
+/// The stock surface as shown (removed pieces taken out) and how many pieces are missing from it.
+fn shown(st: &mut State, data: &putiacnc_core::ProjectData) -> (Vec<f32>, usize) {
+    let Some(sim) = st.sim.as_ref() else { return (vec![], 0) };
+    let mut z = sim.z.clone();
+    // a piece removed later in the replay is still there earlier on
+    let seeds: Vec<[f64; 2]> = st.removed.iter().filter(|r| sim.done >= r.1).map(|r| r.0).collect();
+    if seeds.is_empty() { return (z, 0); }
+    let sever = st.sever.get_or_insert_with(|| {
+        let mut s = Sim::new(data, (sim.nx - 1) * (sim.ny - 1));
+        // the same grid as the picture's
+        (s.nx, s.ny, s.cell) = (sim.nx, sim.ny, sim.cell);
+        s.z = vec![0.0; sim.nx * sim.ny];
+        s.flatten_tabs(data, &st.rp.moves);
+        s.skip = sim.skip.clone();
+        s
+    });
+    sever.advance(&st.rp.moves, sim.done);
+    let n = putiacnc_core::offcuts::remove(sim, sever, &mut z, &seeds);
+    (z, n)
+}
+
+/// Removes the cut-off piece under the pointer; false when there is none there to remove.
+fn remove_at(app: &mut App, rect: Rect, at: Pos2) -> bool {
+    let data = app.v3_data().clone();
+    let st = &mut app.v3;
+    let (z, before) = shown(st, &data);
+    let cam = Cam::new(st, rect);
+    let (x, y) = ((at.x - cam.c.x) / cam.focal, (cam.c.y - at.y) / cam.focal);
+    let along = |i: usize| cam.r[i] * x + cam.u[i] * y;
+    let (eye, dir): (V3, V3) = if cam.ortho {
+        let k = cam.half / (35.0_f32.to_radians() * 0.5).tan();
+        ([0, 1, 2].map(|i| cam.eye[i] + along(i) * k), cam.f)
+    } else { (cam.eye, norm([0, 1, 2].map(|i| cam.f[i] + along(i)))) };
+    let Some(sim) = st.sim.as_ref() else { return false };
+    let Some(p) = putiacnc_core::offcuts::pick(sim, &z, eye.map(f64::from), dir.map(f64::from)) else { return false };
+    let done = sim.done;
+    st.removed.push((p, done));
+    if shown(st, &data).1 > before { st.uploaded = None; return true; }
+    st.removed.pop();
+    false
 }
 
 pub(crate) fn frame(st: &mut State, stock: &putiacnc_core::model::Stock) {
@@ -331,7 +382,7 @@ pub fn preview(ui: &mut Ui, app: &mut App) {
     let show_hint = app.show_hints;
     let hint = show_hint.then(|| egui::Area::new(egui::Id::new("hint3d")).order(egui::Order::Middle).pivot(egui::Align2::LEFT_BOTTOM).fixed_pos(rect.left_bottom() + egui::Vec2::new(12.0, -10.0)).interactable(false).show(&ctx, |ui| {
         ui.set_max_width((rect.width() - 24.0).max(120.0));
-        ui.label(egui::RichText::new(tr("Drag: orbit  ·  Right-drag or Shift-drag: pan  ·  Scroll or pinch: zoom  ·  F: fit  ·  Double-click: reset")).weak());
+        ui.label(egui::RichText::new(tr("Drag: orbit  ·  Right-drag or Shift-drag: pan  ·  Scroll or pinch: zoom  ·  F: fit  ·  Double-click: reset view, or remove a cut-off piece")).weak());
     }));
     // where the things drawn over the bottom of the view start: above the hint, however many lines it wraps to in a narrow view (at the
     // bottom of the view when it is hidden)
@@ -339,6 +390,7 @@ pub fn preview(ui: &mut Ui, app: &mut App) {
 
     // camera controls
     crate::viewcube::step(&mut app.v3, &ctx);
+    let removed_one = resp.double_clicked() && resp.interact_pointer_pos().is_some_and(|p| remove_at(app, rect, p));
     {
         let stock = app.v3_data().stock.clone();
         let st = &mut app.v3;
@@ -362,7 +414,7 @@ pub fn preview(ui: &mut Ui, app: &mut App) {
             let z = crate::zoomcard::pinch(&ctx);
             if (z - 1.0).abs() > 1e-4 { st.anim = None; st.dist = (st.dist / z).clamp(5.0, 20000.0); }
         }
-        if resp.double_clicked() { st.framed = false; st.yaw = -1.15; st.pitch = 0.62; frame(st, &stock); }
+        if resp.double_clicked() && !removed_one { st.framed = false; st.yaw = -1.15; st.pitch = 0.62; frame(st, &stock); }
     }
 
     // the view cube, top right
@@ -377,10 +429,15 @@ pub fn preview(ui: &mut Ui, app: &mut App) {
     // while catching up the copy for the GPU is made a few times a second only
     let due = !app.v3.catching_up || app.v3.last_upload.is_none_or(|t| t.elapsed().as_millis() > 150);
     if app.v3.uploaded != Some(stamp) && due {
-        *app.v3.pending.lock().unwrap() = Some((sim.nx, sim.ny, sim.z.clone()));
+        let (nx, ny) = (sim.nx, sim.ny);
+        let data = app.v3_data().clone();
+        let (z, n) = shown(&mut app.v3, &data);
+        app.v3.n_removed = n;
+        *app.v3.pending.lock().unwrap() = Some((nx, ny, z));
         app.v3.uploaded = Some(stamp);
         app.v3.last_upload = Some(std::time::Instant::now());
     }
+    let Some(sim) = app.v3.sim.as_ref() else { return };
     let col = |c: Color32| [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0];
     let u = Uniforms {
         eye: cam.eye, f: cam.f, r: cam.r, u: cam.u, tanh: (35.0_f32.to_radians() * 0.5).tan(), ortho: if cam.ortho { cam.half } else { 0.0 },
@@ -391,6 +448,7 @@ pub fn preview(ui: &mut Ui, app: &mut App) {
         grain: app.theme.material(&app.v3_data().stock.mat).grain,
         rings: app.theme.material(&app.v3_data().stock.mat).rings,
         brush: app.theme.material(&app.v3_data().stock.mat).brush,
+        bare: if app.v3.n_removed > 0 { 1.0 } else { 0.0 },
     };
     let (glres, pending) = (app.v3.glres.clone(), app.v3.pending.clone());
     painter.add(egui::PaintCallback {
@@ -658,6 +716,17 @@ pub fn preview(ui: &mut Ui, app: &mut App) {
         painter.galley(r.min + Vec2::new(9.0, 4.0), g, Color32::WHITE);
         if resp.clicked() { app.project.data.hidden_ops.clear(); app.touch(); }
     }
+    // pieces taken out of the picture, with a way to put them back (under the hidden-operations reminder)
+    if app.v3.n_removed > 0 {
+        let text = putiacnc_core::i18n::tr_n(app.v3.n_removed as u64, "{n} piece removed · Put back", "{n} pieces removed · Put back");
+        let g = painter.layout(text, FontId::proportional(12.5), Color32::WHITE, (rect.width() - 190.0).max(140.0));
+        let top = (rect.top() + 50.0).max(label_bottom + 8.0) + if n_hid > 0 { 30.0 } else { 0.0 };
+        let r = Rect::from_min_size(Pos2::new(rect.left() + 10.0, top), g.size() + Vec2::new(18.0, 8.0));
+        let resp = ui.interact(r, ui.id().with("v3_put_back"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        painter.rect_filled(r, 6.0, Color32::from_black_alpha(if resp.hovered() { 200 } else { 150 }));
+        painter.galley(r.min + Vec2::new(9.0, 4.0), g, Color32::WHITE);
+        if resp.clicked() { app.v3.removed.clear(); app.v3.n_removed = 0; app.v3.uploaded = None; ctx.request_repaint(); }
+    }
     if app.v3.catching_up {
         let total = rp_arc.moves.len().max(1);
         let pct = (app.v3.sim.as_ref().map_or(0, |s| s.done) * 100 / total).min(99);
@@ -703,6 +772,8 @@ pub struct GlRes {
 #[derive(Clone, Copy)]
 pub struct Uniforms {
     eye: V3, f: V3, r: V3, u: V3, tanh: f32, ortho: f32, bx: V3, cell: f32, n: [i32; 2], wood: V3, floor: V3, side: V3, grain: f32, rings: f32, brush: f32,
+    /// Above 0 once pieces are removed: where the stock is cut through there is nothing to see.
+    bare: f32,
 }
 
 const VS: &str = "void main(){ vec2 p = vec2(float(gl_VertexID & 1) * 2.0 - 1.0, float(gl_VertexID >> 1) * 2.0 - 1.0); gl_Position = vec4(p, 0.0, 1.0); }";
@@ -713,7 +784,7 @@ uniform vec3 u_eye, u_f, u_r, u_u;
 uniform vec2 u_org, u_res;
 uniform float u_tanh, u_cell, u_ortho;
 uniform vec3 u_box, u_wood, u_floor, u_side;
-uniform float u_grain, u_rings, u_brush;
+uniform float u_grain, u_rings, u_brush, u_bare;
 uniform ivec2 u_n;
 out vec4 o;
 
@@ -793,6 +864,7 @@ vec4 shade(vec2 pix) {
         float k = (0.45 + 0.55 * max(dot(n, Ln), 0.0)) / flat_;
         k *= 1.0 - 0.32 * clamp(-p.z / u_box.z, 0.0, 1.0);
         bool through = H(p.xy) <= -u_box.z + 1e-3;
+        if (through && u_bare > 0.0) return vec4(0.0);
         c = (through ? u_floor : u_wood) * k;
     }
     if (u_grain > 0.0) c *= 1.0 + u_grain * 0.28 * grain(p);
@@ -890,6 +962,7 @@ fn draw_gl(res: &std::sync::Mutex<GlRes>, pending: &std::sync::Mutex<Option<(usi
         gl.uniform_1_f32(loc("u_grain").as_ref(), u.grain);
         gl.uniform_1_f32(loc("u_rings").as_ref(), u.rings);
         gl.uniform_1_f32(loc("u_brush").as_ref(), u.brush);
+        gl.uniform_1_f32(loc("u_bare").as_ref(), u.bare);
         gl.uniform_2_i32(loc("u_n").as_ref(), u.n[0], u.n[1]);
         gl.bind_vertex_array(r.vao);
         gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);

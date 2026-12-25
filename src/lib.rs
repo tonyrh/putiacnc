@@ -19,6 +19,7 @@ pub mod machines;
 pub mod model;
 pub mod motion;
 pub mod nest;
+pub mod offcuts;
 pub mod pieces;
 pub mod photo;
 pub mod relief;
