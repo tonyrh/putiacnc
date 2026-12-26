@@ -23,12 +23,12 @@ fn the_spiral_goes_down_gently_and_the_cut_is_the_same() {
         let steepest = spiral.moves.iter().filter(|m| m.cut).filter_map(|m| {
             let xy = (m.to[0] - m.from[0]).hypot(m.to[1] - m.from[1]);
             let dz = m.from[2] - m.to[2];
-            (xy > 1e-6 && dz > 1e-6).then(|| dz / xy)
+            (xy > 1e-6 && dz > 1e-6).then_some(dz / xy)
         }).fold(0.0f64, f64::max);
         let plain_steepest = plain.moves.iter().filter(|m| m.cut).filter_map(|m| {
             let xy = (m.to[0] - m.from[0]).hypot(m.to[1] - m.from[1]);
             let dz = m.from[2] - m.to[2];
-            (xy > 1e-6 && dz > 1e-6).then(|| dz / xy)
+            (xy > 1e-6 && dz > 1e-6).then_some(dz / xy)
         }).fold(0.0f64, f64::max);
         assert!(steepest < 3.0f64.to_radians().tan() * 1.05 || steepest <= plain_steepest, "{name}: {steepest} (without {plain_steepest})");
         // a pocket ends up the same: its spiral only cuts where the cut goes anyway (a profile's spiral makes a hole in the waste, like a lead-in)

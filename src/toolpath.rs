@@ -684,7 +684,7 @@ struct Helix { c: [f64; 2], r: f64, th0: f64, sign: f64 }
 
 fn make_helix(pts: &[[f64; 2]], guard: &[Path], waste_inside: bool, r_max: f64, r_min: f64) -> Option<Helix> {
     let p0 = pts[0];
-    let t = pts.iter().skip(1).find_map(|q| { let (dx, dy) = (q[0] - p0[0], q[1] - p0[1]); let l = dx.hypot(dy); (l > 1e-6).then(|| [dx / l, dy / l]) })?;
+    let t = pts.iter().skip(1).find_map(|q| { let (dx, dy) = (q[0] - p0[0], q[1] - p0[1]); let l = dx.hypot(dy); (l > 1e-6).then_some([dx / l, dy / l]) })?;
     let ok = |q: [f64; 2]| inside_eo(guard, q[0], q[1]) == waste_inside;
     let l = [-t[1], t[0]];
     let n = if ok([p0[0] + l[0] * 0.2, p0[1] + l[1] * 0.2]) { l } else if ok([p0[0] - l[0] * 0.2, p0[1] - l[1] * 0.2]) { [-l[0], -l[1]] } else { return None };
