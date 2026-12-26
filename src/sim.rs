@@ -29,6 +29,8 @@ pub struct Sim {
     pub skip: Vec<bool>,
     /// Operations that draw with a pen: they take nothing off the stock.
     draws: Vec<bool>,
+    /// Per operation: every cut goes to the stock's bottom, holding tabs included (see `flatten_tabs`).
+    flat: Vec<bool>,
 }
 
 impl Sim {
@@ -58,7 +60,15 @@ impl Sim {
                 None => (0.0, vec![0.0]),
             }
         }).collect();
-        Sim { nx, ny, cell, w: st.w, h: st.h, t: st.t, z: vec![0.0; nx * ny], done: 0, tools, tip: [0.0, 0.0, 10.0], rev: 0, part: 0.0, skip: vec![], draws: data.ops.iter().map(|o| o.p.kind == "draw").collect() }
+        Sim { nx, ny, cell, w: st.w, h: st.h, t: st.t, z: vec![0.0; nx * ny], done: 0, tools, tip: [0.0, 0.0, 10.0], rev: 0, part: 0.0, skip: vec![], draws: data.ops.iter().map(|o| o.p.kind == "draw").collect(), flat: vec![] }
+    }
+
+    /// Makes the profiles that cut through the stock cut straight across their holding tabs, so this surface shows which parts
+    /// of the stock the job sets free (used to take the waste out of the preview).
+    pub fn flatten_tabs(&mut self, data: &ProjectData, moves: &[Move]) {
+        let bottom = -self.t + 1e-4;
+        self.flat = data.ops.iter().enumerate().map(|(i, o)| o.p.tabs && matches!(o.p.kind.as_str(), "outside" | "inside" | "online") && moves.iter().any(|m| m.op == i && m.cut && m.to[2] <= bottom)).collect();
+        self.reset();
     }
 
     pub fn reset(&mut self) { self.z.iter_mut().for_each(|v| *v = 0.0); self.done = 0; self.part = 0.0; self.rev += 1; }
@@ -168,6 +178,11 @@ impl Sim {
     fn stamp_move(&mut self, m: &Move, f0: f64, f1: f64) {
         if !m.cut || f1 <= f0 || self.skip.get(m.op).copied().unwrap_or(false) || self.draws.get(m.op).copied().unwrap_or(false) { return; }
         let slot = m.slot();
+        let flattened;
+        let m = if self.flat.get(m.op).copied().unwrap_or(false) && m.from[2].min(m.to[2]) < 0.0 {
+            flattened = Move { from: [m.from[0], m.from[1], -self.t], to: [m.to[0], m.to[1], -self.t], ..m.clone() };
+            &flattened
+        } else { m };
         // when the cutter never gets lower further out (almost every tool), the move is swept in level pieces: one piece for a level move,
         // pieces at most 0.01 mm apart in height for a ramp (each cut at its lower end, so a ramp is never left too high), and one piece at
         // the bottom for a plunge. Much faster than stamping the cutter every 0.7 cell, above all for big cutters.
