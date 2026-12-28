@@ -2,7 +2,7 @@
 
 The complete list of what the desktop app does. The README has the short version.
 
-- 2D design canvas: rectangles, ellipses, lines and polygons, SVG and DXF import (File → Import vectors), select / move / resize,
+- 2D design canvas: rectangles, ellipses, lines and polygons, SVG, DXF and EPS import (File → Import vectors), select / move / resize,
   snapping, undo and redo (Edit → Undo steps back through any change; the toolbar buttons only undo drawing changes), align to the stock and to each other, distribute (the Align button in the tool palette; it is greyed out until something is selected). The node tool (N, or double-click a
   shape) edits its points: drag, add, delete and simplify. Modify → Offset grows or shrinks
   the selected shapes by a distance (inlays, clearances); Modify → Combine shapes does union, subtract, intersect

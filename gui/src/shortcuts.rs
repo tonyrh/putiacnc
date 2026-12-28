@@ -25,7 +25,7 @@ const LEFT: &[Section] = &[
         (n_("Ctrl+O"), n_("Open project")),
         (n_("Ctrl+S"), n_("Save")),
         (n_("Ctrl+Shift+S"), n_("Save as")),
-        (n_("Ctrl+I"), n_("Import vectors (SVG or DXF)")),
+        (n_("Ctrl+I"), n_("Import vectors (SVG, DXF or EPS)")),
         (n_("Ctrl+E"), n_("Export G-code")),
         (n_("Ctrl+Q"), n_("Quit")),
     ]),
