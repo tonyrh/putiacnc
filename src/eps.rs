@@ -162,7 +162,10 @@ impl Ps {
             "rotate" => { let a = self.num().to_radians(); self.concat([a.cos(), a.sin(), -a.sin(), a.cos(), 0.0, 0.0]); }
             "concat" => { if let Some(V::Arr(a)) = self.st.pop() { let v: Vec<f64> = a.iter().filter_map(|v| if let V::Num(n) = v { Some(*n) } else { None }).collect(); if let Ok(m) = v.try_into() { self.concat(m); } } }
             "gsave" | "save" => { self.saved.push(self.g.clone()); if n == "save" { self.st.push(V::Mark); } }
-            "grestore" | "restore" => { if n == "restore" { self.st.pop(); } if let Some(g) = self.saved.pop() { self.g = g; } }
+            "grestore" | "restore" => {
+                if n == "restore" { self.st.pop(); }
+                if let Some(g) = self.saved.pop() { self.g = g; }
+            }
             // graphics state and fonts: only their operands matter
             "setlinewidth" | "setlinecap" | "setlinejoin" | "setmiterlimit" | "setgray" | "setflat" | "setpagedevice" | "setoverprint" | "setfont" | "setglobal" => { self.st.pop(); }
             "setdash" => { self.st.pop(); self.st.pop(); }
