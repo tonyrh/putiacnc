@@ -29,6 +29,7 @@ pub mod shapes;
 pub mod sim;
 pub mod split;
 pub mod dxf;
+pub mod eps;
 pub mod svg;
 pub mod feeds;
 pub mod joints;

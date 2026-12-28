@@ -141,7 +141,7 @@ impl App {
     pub fn import_dialog(&mut self) {
         let dir = crate::prefs::existing_dir(&self.prefs.dir_svg).or_else(|| crate::prefs::existing_dir(&self.prefs.dir_project));
         self.spawn_dialog(DlgKind::Import, move || {
-            let mut dlg = rfd::FileDialog::new().add_filter(tr("Drawings (SVG, DXF)"), &["svg", "svgz", "dxf"]).add_filter(tr("SVG drawing"), &["svg", "svgz"]).add_filter(tr("DXF drawing"), &["dxf"]).add_filter(tr("All files"), &["*"]);
+            let mut dlg = rfd::FileDialog::new().add_filter(tr("Drawings (SVG, DXF, EPS)"), &["svg", "svgz", "dxf", "eps"]).add_filter(tr("SVG drawing"), &["svg", "svgz"]).add_filter(tr("DXF drawing"), &["dxf"]).add_filter(tr("EPS drawing"), &["eps"]).add_filter(tr("All files"), &["*"]);
             if let Some(d) = dir { dlg = dlg.set_directory(d); }
             dlg.pick_file()
         });
@@ -234,15 +234,16 @@ impl App {
     /// True for the drawing formats `import_file` understands.
     pub fn is_drawing(path: &str) -> bool {
         let p = path.to_lowercase();
-        p.ends_with(".svg") || p.ends_with(".svgz") || p.ends_with(".dxf")
+        p.ends_with(".svg") || p.ends_with(".svgz") || p.ends_with(".dxf") || p.ends_with(".eps")
     }
 
-    /// Import an SVG or DXF file into the current project. The drawing is centred on the stock when it
+    /// Import an SVG, DXF or EPS file into the current project. The drawing is centred on the stock when it
     /// fits, otherwise its lower-left corner is put at the stock origin. New shapes are put
     /// in no operation and become the selection.
     pub fn import_file(&mut self, path: &str) {
         let dxf = path.to_lowercase().ends_with(".dxf");
-        let imp = match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| if dxf { putiacnc_core::dxf::import(&b) } else { putiacnc_core::svg::import(&b) }) {
+        let eps = path.to_lowercase().ends_with(".eps");
+        let imp = match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| if eps { putiacnc_core::eps::import(&b) } else if dxf { putiacnc_core::dxf::import(&b) } else { putiacnc_core::svg::import(&b) }) {
             Ok(i) => i,
             Err(e) => { self.say(crate::app::Level::Error, tr_f("Could not import {path}: {e}", &[("path", &path), ("e", &e)])); return; }
         };
